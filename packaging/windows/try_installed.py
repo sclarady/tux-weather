@@ -112,6 +112,85 @@ def at(x, y):
     return round(left + x * (right - left) / 840), round(top + y * (bottom - top) / 512)
 
 
+class IconId(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("window", wintypes.HWND), ("id", wintypes.UINT), ("guid", ctypes.c_byte * 16)]
+
+
+def icon_rect():
+    """Where Windows says the program's taskbar icon is, or None."""
+    owners = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(handle, _):
+        kind = ctypes.create_unicode_buffer(200)
+        user32.GetClassNameW(wintypes.HWND(handle), kind, 200)
+        if "TrayIcon" in kind.value:
+            owners.append(handle)
+        return True
+    user32.EnumWindows(each, 0)
+    for owner in owners:
+        for number in range(3):
+            r = wintypes.RECT()
+            name = IconId(ctypes.sizeof(IconId), owner, number)
+            if ctypes.windll.shell32.Shell_NotifyIconGetRect(ctypes.byref(name), ctypes.byref(r)) == 0:
+                return r.left, r.top, r.right, r.bottom
+    return None
+
+
+def pin_icon():
+    """What dragging the icon out from behind the ^ arrow does."""
+    found = False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\NotifyIconSettings") as top:
+            for i in range(winreg.QueryInfoKey(top)[0]):
+                with winreg.OpenKey(top, winreg.EnumKey(top, i), 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+                    try:
+                        if winreg.QueryValueEx(key, "ExecutablePath")[0].endswith("Tux Weather.exe"):
+                            winreg.SetValueEx(key, "IsPromoted", 0, winreg.REG_DWORD, 1)
+                            found = True
+                    except FileNotFoundError:
+                        pass
+    except FileNotFoundError:
+        pass
+    return found
+
+
+def try_hiding():
+    """Hide until the mouse points at the icon."""
+    subprocess.run(["taskkill", "/f", "/im", "Tux Weather.exe"], capture_output=True)
+    (settings / "settings.json").write_text(json.dumps({**saved(), "hide": True}))
+    user32.SetCursorPos(400, 20)
+    subprocess.Popen([str(exe)])
+    check("set to hide, it says hello", bool(wait(window)))
+    check("then hides", bool(wait(lambda: not window(), 12)))
+    check("its icon is in the taskbar", bool(wait(icon_rect, 8)), str(icon_rect()))
+    print("note  icon pinned:", pin_icon(), flush=True)
+    time.sleep(3)
+    spot = icon_rect()
+    picture("7-hidden")
+    if not spot:
+        return
+    user32.SetCursorPos((spot[0] + spot[2]) // 2, (spot[1] + spot[3]) // 2)
+    shown = wait(window, 5)
+    began = time.time()
+    check("pointing at the icon brings it out", bool(shown), str(spot))
+    time.sleep(1)
+    picture("8-pointed")
+    user32.SetCursorPos(400, 20)
+    wait(lambda: not window(), 15)
+    check("it hides again after 6 seconds", 5 < time.time() - began < 8 and not window(), "%.1f" % (time.time() - began))
+    subprocess.Popen([str(exe)])
+    check("opening it again brings it out", bool(wait(window, 8)))
+    for _ in range(4):              # clicking in it keeps it out
+        time.sleep(2)
+        if window():
+            user32.SetCursorPos(*at(400, 380))
+            mouse(2), mouse(4)
+    check("it stays while it is being clicked", bool(window()))
+    time.sleep(1)
+    picture("9-clicked")
+
+
 def install():
     done = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=" + str(pictures / "install.log")], timeout=300)
     return done.returncode
@@ -196,6 +275,8 @@ def main():
     check("it opens again", bool(wait(window)))
     time.sleep(1)
     check("in the same place", rect() == place, "%s, was %s" % (rect(), place))
+
+    try_hiding()
 
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
         winreg.SetValueEx(key, "Tux Weather", 0, winreg.REG_SZ, '"%s"' % exe)
