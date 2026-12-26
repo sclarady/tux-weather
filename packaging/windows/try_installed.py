@@ -26,6 +26,7 @@ user32 = ctypes.WinDLL("user32")
 user32.FindWindowW.restype = user32.GetWindow.restype = user32.WindowFromPoint.restype = user32.GetAncestor.restype = wintypes.HWND
 user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
 user32.GetWindow.argtypes = user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetTopWindow.argtypes, user32.GetTopWindow.restype = [wintypes.HWND], wintypes.HWND
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -61,6 +62,18 @@ def top_at(x, y):
     title = ctypes.create_unicode_buffer(200)
     user32.GetWindowTextW(wintypes.HWND(found), title, 200)
     return found, title.value
+
+
+def order(when):
+    """Print the visible windows from front to back, down to the desktop."""
+    rows, handle = [], user32.GetTopWindow(None)
+    while handle and len(rows) < 40:
+        if user32.IsWindowVisible(handle):
+            kind = ctypes.create_unicode_buffer(200)
+            user32.GetClassNameW(wintypes.HWND(handle), kind, 200)
+            rows.append(("*" if handle == window() else "") + kind.value + ("(top)" if user32.GetWindowLongW(handle, -20) & 8 else ""))
+        handle = user32.GetWindow(handle, 2)
+    print("note  order %s: %s" % (when, " > ".join(rows)), flush=True)
 
 
 def clear_desktop():
@@ -255,16 +268,20 @@ def main():
     top = top_at(after[0] + 300, after[1] + 230)
     picture("4-behind-other-windows")
     check("it stays behind other windows, even when clicked", top[0] == other, str(top))
-    subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"], timeout=60)
-    time.sleep(3)
-    picture("5-show-desktop")
-    seen = bool(window()) and top_at(*at(400, 90))
-    check("it stays in view after Show desktop", bool(seen) and seen[0] == window(), str(seen))
-    subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"], timeout=60)
-    time.sleep(3)
-    top = top_at(after[0] + 300, after[1] + 230)
+    toggle = ["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"]
+    for turn in range(1, 5):
+        subprocess.run(toggle, timeout=60)
+        time.sleep(2)
+        order("with Show desktop")
+        seen = bool(window()) and top_at(*at(400, 90))
+        picture("5-show-desktop-%d" % turn)
+        check("it stays in view after Show desktop, time %d" % turn, bool(seen) and seen[0] == window(), str(seen))
+        subprocess.run(toggle, timeout=60)
+        time.sleep(2)
+        order("with windows back")
+        top = top_at(after[0] + 300, after[1] + 230)
+        check("the other window comes back in front, time %d" % turn, top[0] == other, str(top))
     picture("6-windows-back")
-    check("the other window comes back in front", top[0] == other, str(top))
     note.kill()
     subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
 
