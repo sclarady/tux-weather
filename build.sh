@@ -9,7 +9,11 @@ rm -rf build
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/lib/tux-weather" "$root/usr/share/applications" \
     "$root/usr/share/doc/tux-weather" dist
 sed "s/@VERSION@/$version/" packaging/control > "$root/DEBIAN/control"
-install -m 644 tux_weather.py art.py forecast.py updates.py "$root/usr/lib/tux-weather/"
+install -m 644 tux_weather.py alerts.py art.py forecast.py moon.py panel.py updates.py "$root/usr/lib/tux-weather/"
+applet="$root/usr/share/plasma/plasmoids/io.github.sclarady.tuxweather"       # the panel icon for KDE
+mkdir -p "$applet/contents/ui"
+sed "s/@VERSION@/$version/" packaging/plasmoid/metadata.json > "$applet/metadata.json"
+install -m 644 packaging/plasmoid/contents/ui/main.qml "$applet/contents/ui/"
 install -m 644 packaging/copyright "$root/usr/share/doc/tux-weather/copyright"
 printf '#!/bin/sh\nexec /usr/bin/python3 -I /usr/lib/tux-weather/tux_weather.py "$@"\n' > "$root/usr/bin/tux-weather"
 chmod 755 "$root/usr/bin/tux-weather"

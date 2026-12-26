@@ -15,6 +15,7 @@ SKY = {     # top, middle, bottom, then the hills from far to near
     "storm": ("#1e1452", "#57298f", "#dd5f86", "#5a3a92", "#402772", "#291852"),
 }
 NIGHT = ("#0b0f42", "#38227f", "#c04c8e", "#4a2f86", "#2f1f66", "#1b1346")
+WARNING = {"Extreme": ("#e0218a", "#8a0f5e"), "Severe": ("#ee3b3b", "#a3123f"), "Moderate": ("#f07a1a", "#b8401f")}
 TILE = {
     "clear": ("#f58a1c", "#d8325f"), "partly": ("#2f8fee", "#6a4fdc"), "cloudy": ("#7a80d8", "#5146a4"),
     "fog": ("#4f97ad", "#466091"), "rain": ("#1c9dc4", "#1f49b4"), "snow": ("#5c9bf0", "#7a5fd6"),
@@ -134,7 +135,9 @@ def _sun(p, x, y, r):
     p.drawEllipse(QPointF(x - r * .35, y - r * .48), r * .5, r * .36)
 
 
-def _moon(p, x, y, r):
+def draw_moon(p, x, y, r, phase=180, south=False):
+    """The moon as it looks at this angle from the sun. South of the equator it is lit from the other side."""
+    p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(ball(x, y, r * 1.9, (0, QColor(214, 200, 255, 150)), (1, QColor(190, 170, 255, 0))))
     p.drawEllipse(QPointF(x, y), r * 1.9, r * 1.9)
     p.setBrush(ball(x, y, r, (0, "#ffffff"), (0.45, "#f3ebff"), (0.82, "#c3b3f0"), (1, "#8b78cf"), fx=x - r * .4, fy=y - r * .4))
@@ -143,6 +146,17 @@ def _moon(p, x, y, r):
         cx, cy = x + dx * r, y + dy * r
         p.setBrush(ball(cx, cy, s * r, (0, "#b7a6e6"), (0.75, "#c6b8ee"), (1, "#efe8ff"), fy=cy - s * r * .4))
         p.drawEllipse(QPointF(cx, cy), s * r, s * r)
+    side = -1 if (phase % 360 < 180) != south else 1        # the side in the dark
+    dark, edge, bulge = QPainterPath(), r * 1.01, math.cos(math.radians(phase))
+    points = [(math.cos(a), math.sin(a)) for a in (math.radians(i * 4.5 - 90) for i in range(41))]
+    dark.moveTo(x, y - edge)
+    for c, s in points:
+        dark.lineTo(x + side * c * edge, y + s * edge)
+    for c, s in reversed(points):
+        dark.lineTo(x - side * bulge * c * edge, y + s * edge)
+    dark.closeSubpath()
+    p.setBrush(QColor(30, 20, 84, 222))
+    p.drawPath(dark)
 
 
 def _cloud(p, x, y, s, light="#ffffff", dark="#a9bdf0"):
@@ -211,9 +225,24 @@ def _bolt(p, x, y, s):
     p.drawPath(path)
 
 
-def draw_icon(p, kind, day=True):
+def draw_warning(p, x, y, r, color="#ffd935"):
+    """A rounded warning triangle with an exclamation mark."""
+    path = QPainterPath(QPointF(x, y - r))
+    path.lineTo(x + r * 1.08, y + r * .84)
+    path.lineTo(x - r * 1.08, y + r * .84)
+    path.closeSubpath()
+    p.setPen(QPen(QColor(color), r * .3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(QColor(color))
+    p.drawPath(path)
+    p.setPen(QPen(QColor("#4a1030"), r * .26, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(x, y - r * .4), QPointF(x, y + r * .2))
+    p.drawPoint(QPointF(x, y + r * .62))
     p.setPen(Qt.PenStyle.NoPen)
-    body = _sun if day else _moon
+
+
+def draw_icon(p, kind, day=True, phase=180, south=False):
+    p.setPen(Qt.PenStyle.NoPen)
+    body = _sun if day else lambda *a: draw_moon(*a, phase, south)
     if kind == "clear":
         body(p, 50, 50, 26)
     elif kind == "partly":
@@ -248,9 +277,10 @@ def draw_icon(p, kind, day=True):
 _icons = {}
 
 
-def icon(kind, day, size, ratio):
+def icon(kind, day, size, ratio, phase=180, south=False):
     """The picture as an image `size` wide, drawn sharply for this screen and kept for next time."""
-    key = (kind, day, round(size * ratio))
+    phase = 180 if day else max(25, min(335, round(phase / 5) * 5))     # always at least a sliver of moon
+    key = (kind, day, round(size * ratio), phase, south)
     if key not in _icons:
         if len(_icons) > 60:
             _icons.clear()
@@ -259,7 +289,7 @@ def icon(kind, day, size, ratio):
         p = QPainter(image)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.scale(key[2] / 100, key[2] / 100)
-        draw_icon(p, kind, day)
+        draw_icon(p, kind, day, phase, south)
         p.end()
         _icons[key] = image
     return _icons[key]

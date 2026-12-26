@@ -11,4 +11,6 @@ Description: Colorful 7-day weather forecast on the desktop
  A desktop widget with moving scenery that follows the weather and a
  raised, colored tile for each of the next seven days. Drag it to any
  screen; click the gear for settings. Forecasts come from Open-Meteo
- and need no account.
+ and need no account. It shows the phase of the moon and severe weather
+ warnings for the United States, and can hide until you point at its
+ icon in the KDE panel.
