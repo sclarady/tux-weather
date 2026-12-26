@@ -74,6 +74,7 @@ user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 TOPMOST = -1                                # HWND_TOPMOST
+STYLE, ALWAYS_ON_TOP = -20, 0x8             # GWL_EXSTYLE, WS_EX_TOPMOST
 NEXT = 2                                    # GW_HWNDNEXT
 IN_PLACE = 0x1 | 0x2 | 0x10 | 0x400         # same size and spot, not activated, and not changed by Qt on the way
 
@@ -99,7 +100,7 @@ class OnDesktop(QObject):
                 return
             if handle == mine:
                 found = True
-            elif user32.IsWindowVisible(handle):
+            elif user32.IsWindowVisible(handle) and not user32.GetWindowLongW(handle, STYLE) & ALWAYS_ON_TOP:
                 user32.GetClassNameW(handle, name, 64)
                 if name.value in ("Progman", "WorkerW"):
                     break
@@ -107,10 +108,7 @@ class OnDesktop(QObject):
             handle = user32.GetWindow(handle, NEXT)
         else:
             return
-        if not found:                       # something is between the widget and the desktop, or the desktop is in front
-            if above is None or user32.GetWindowLongW(above, -20) & 0x8:
-                # The desktop is in front of every ordinary window. Windows only lets a window that is marked as
-                # always on top pass it. The mark goes away again below, once an ordinary window is in front.
-                user32.SetWindowPos(mine, TOPMOST, 0, 0, 0, 0, IN_PLACE)
-            if above:
-                user32.SetWindowPos(mine, above, 0, 0, 0, 0, IN_PLACE)     # behind the last window in front of the desktop
+        if not found:       # an ordinary window is between the widget and the desktop, or the desktop is in front
+            # A program in the background may pass the desktop only by being marked as always on top.
+            # Going behind an ordinary window takes that mark away again.
+            user32.SetWindowPos(mine, above or TOPMOST, 0, 0, 0, 0, IN_PLACE)
