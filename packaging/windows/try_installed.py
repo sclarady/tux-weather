@@ -55,6 +55,29 @@ def picture(name):
     qt.primaryScreen().grabWindow(0).save(str(pictures / (name + ".png")))
 
 
+def top_at(x, y):
+    """The window that is in front at a point, as (handle, title)."""
+    found = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2)
+    title = ctypes.create_unicode_buffer(200)
+    user32.GetWindowTextW(wintypes.HWND(found), title, 200)
+    return found, title.value
+
+
+def clear_desktop():
+    """The widget lives behind everything, so put away whatever the test machine has open, such as its own console."""
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(handle, _):
+        kind = ctypes.create_unicode_buffer(200)
+        user32.GetClassNameW(wintypes.HWND(handle), kind, 200)
+        if user32.IsWindowVisible(handle) and handle != window() and kind.value not in ("Progman", "WorkerW", "Shell_TrayWnd"):
+            r = wintypes.RECT()
+            user32.GetWindowRect(handle, ctypes.byref(r))
+            print("note  put away: %s %s" % (kind.value, (r.left, r.top, r.right, r.bottom)), flush=True)
+            user32.ShowWindow(wintypes.HWND(handle), 0)
+        return True
+    user32.EnumWindows(each, 0)
+
+
 def running():
     out = subprocess.run(["tasklist", "/fi", "imagename eq Tux Weather.exe", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
     return out.count("Tux Weather.exe")
@@ -108,6 +131,7 @@ def main():
     wait(lambda: (settings / "updates.json").is_file(), 30)
     updates = settings / "updates.json"
     print("note  update check:", updates.read_text() if updates.is_file() else "no answer yet", flush=True)
+    clear_desktop()
     time.sleep(1)
     picture("1-open")
 
@@ -119,8 +143,7 @@ def main():
     before, (x, y) = rect(), at(400, 90)
     user32.SetCursorPos(x, y)
     time.sleep(0.3)
-    under = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2)
-    check("the mouse reaches the card", under == window())
+    check("the mouse reaches the card", top_at(x, y)[0] == window(), str(top_at(x, y)))
     mouse(2)
     for step in range(1, 11):
         user32.SetCursorPos(x - 6 * step, y - 4 * step)
@@ -150,21 +173,16 @@ def main():
     user32.SetCursorPos(*at(60, 440))
     mouse(2), mouse(4)
     time.sleep(1)
-    middle = wintypes.POINT(after[0] + 300, after[1] + 230)
-    top = user32.GetAncestor(user32.WindowFromPoint(middle), 2)
+    top = top_at(after[0] + 300, after[1] + 230)
     picture("4-behind-other-windows")
-    check("it stays behind other windows, even when clicked", top != window())
+    check("it stays behind other windows, even when clicked", top[0] == other, str(top))
     note.kill()
     subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
 
     subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"], timeout=60)
     time.sleep(3)
     picture("5-show-desktop")
-    if window():
-        x, y = at(400, 90)
-        seen = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2) == window()
-    else:
-        seen = False
+    seen = bool(window()) and top_at(*at(400, 90))
     print("note  still in view after Show desktop:", seen, flush=True)
     subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"], timeout=60)
     time.sleep(2)
