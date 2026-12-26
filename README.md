@@ -10,11 +10,11 @@ A colorful 7-day weather forecast that sits on your Linux or Windows desktop. Th
 
 ## Install on Linux
 
-1. Download `tux-weather_1.1.0_all.deb` from the [newest release](https://github.com/sclarady/tux-weather/releases/latest).
+1. Download `tux-weather_1.2.0_all.deb` from the [newest release](https://github.com/sclarady/tux-weather/releases/latest).
 2. Double-click it and choose Install, or run this in the folder that holds it:
 
    ```sh
-   sudo apt install ./tux-weather_1.1.0_all.deb
+   sudo apt install ./tux-weather_1.2.0_all.deb
    ```
 
 3. Open **Tux Weather** from the applications menu, click **Choose your town**, and type your town or ZIP code.
@@ -31,11 +31,14 @@ It does not need an administrator password. It is made for 64-bit Windows 11, an
 
 ## Use
 
+The [user guide](docs/tux-weather-guide.pdf) explains everything with pictures. It also comes with the program: click the gear and choose **User guide**.
+
 - **Move it:** drag it anywhere, on any screen. It remembers its place, and shrinks to fit a narrow screen.
 - **See more about a day:** click its tile. It goes back to today after half a minute.
 - **Change it:** click the gear, or right-click, for the town, Fahrenheit or Celsius, size, moving scenery, and starting when you log in.
 - **Read a warning:** a red bar appears when there is a severe weather warning or watch for your town. Click it for the full text.
 - **Hide it:** click the gear and choose **Hide until I point at its icon**. An icon appears in the panel or taskbar. Point at it and the forecast comes out on top of your windows for 6 seconds, or longer while you are clicking in it. Choose another time under **Stay visible for**. A new weather warning also brings it out once.
+- **See which version you have:** click the gear and choose **About Tux Weather**.
 - **Close it:** right-click it and choose Close Tux Weather.
 
 The forecast is refreshed every half hour. When you are offline it keeps showing the last one. Settings are saved in `~/.config/tux-weather`, or `%APPDATA%\tux-weather` on Windows.
@@ -60,6 +63,8 @@ Run `./build.sh` to make the .deb in `dist/`. On Windows, install Python and [In
 python -m pip install -r packaging/windows/requirements.txt
 python packaging/windows/build.py
 ```
+
+The user guide is made from `docs/guide`. For a new version, run `docs/guide/make.sh` first, which needs Chromium.
 
 To run the tests:
 

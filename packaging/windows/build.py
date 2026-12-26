@@ -58,6 +58,7 @@ def main():
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--onedir", "--noupx",
                     "--name", "Tux Weather", "--icon", str(icon), "--version-file", str(info),
                     "--distpath", str(BUILD / "app"), "--workpath", str(BUILD / "work"), "--specpath", str(BUILD),
+                    "--add-data", str(TOP / "docs" / tux_weather.GUIDE) + os.pathsep + ".",
                     str(TOP / "tux_weather.py")], check=True)
     compiler = shutil.which("ISCC") or Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
     subprocess.run([str(compiler), "/Qp", "/DVersion=" + version, str(HERE / "setup.iss")], check=True)

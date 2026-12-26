@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE))
 WINDOWS = sys.platform == "win32"
 CONFIG = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") if WINDOWS else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 FONT = "Segoe UI" if WINDOWS else "Ubuntu"
 
 if __name__ == "__main__" and os.environ.get("DISPLAY") and os.environ.get("QT_QPA_PLATFORM", "").split(":")[0] in ("", "wayland", "wayland-egl"):
@@ -31,6 +31,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                              QMessageBox, QPushButton, QTextBrowser, QVBoxLayout, QWidget)
 
+import about
 import alerts
 import art
 import forecast
@@ -49,6 +50,8 @@ FIND = QRectF(305, 330, 230, 50)
 SIZES = (("Small", 0.7), ("Medium", 0.85), ("Large", 1.0), ("Extra large", 1.25), ("Huge", 1.5))
 REFRESH, RETRY = 30 * 60, 3 * 60
 ALERT_REFRESH, ALERT_OLD = 5 * 60, 30 * 60
+GUIDE = "tux-weather-guide.pdf"
+GUIDE_ONLINE = about.PROJECT + "/blob/main/docs/" + GUIDE
 SECONDS = 6                             # how long it stays visible when it is set to hide
 WHITE = QColor("#ffffff")
 A = Qt.AlignmentFlag
@@ -260,7 +263,7 @@ class Weather(QWidget):
         self.layers, self.layer_key = None, None
         self.dialog, self.update_tip = None, ""
         self.alerts, self.alerts_at, self.alerts_next, self.alert_turn, self.alert_busy = [], 0, 0, 0, False
-        self.alert_dialog, self.known_alerts = None, set()
+        self.alert_dialog, self.about_dialog, self.known_alerts = None, None, set()
         self.panel = Panel(self)
         self.panel.pointed.connect(self.reveal)
         self.panel.clicked.connect(self.reveal)
@@ -939,6 +942,8 @@ class Weather(QWidget):
         news.addAction("Check now", lambda: self.updates.look(True))
         switch(news, "Check once a day", self.updates.on, self.updates.set_on)
         menu.addSeparator()
+        menu.addAction("User guide", self.show_guide)
+        menu.addAction("About Tux Weather", self.show_about)
         menu.addAction("Weather data by Open-Meteo.com", lambda: QDesktopServices.openUrl(QUrl("https://open-meteo.com/")))
         menu.addAction("Close Tux Weather", QApplication.quit)
         menu.exec(at)
@@ -990,6 +995,21 @@ class Weather(QWidget):
         self.forget_alerts()
         self.refresh()
         self.tick()
+
+    # --- the guide and the About window ---
+
+    def show_guide(self):
+        """Open the guide that came with the program, or the one on the project page if that does not work."""
+        file = next((f for f in (HERE / GUIDE, HERE / "docs" / GUIDE) if f.is_file()), None)
+        if not file or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(file))):
+            QDesktopServices.openUrl(QUrl(GUIDE_ONLINE))
+
+    def show_about(self):
+        if self.about_dialog is None:
+            self.about_dialog = about.About(VERSION, app_icon(), FONT)
+            self.about_dialog.guide.connect(self.show_guide)
+            self.about_dialog.check.connect(lambda: self.updates.look(True))
+        self.open_window(self.about_dialog)
 
     # --- new versions ---
 
@@ -1044,7 +1064,10 @@ def install():
     global HERE
     target = DATA / "tux-weather"
     target.mkdir(parents=True, exist_ok=True)
-    for name in ("tux_weather.py", "alerts.py", "art.py", "forecast.py", "moon.py", "panel.py", "updates.py"):
+    guide = HERE / "docs" / GUIDE
+    if guide.is_file():
+        shutil.copy2(guide, target / GUIDE)
+    for name in ("tux_weather.py", "about.py", "alerts.py", "art.py", "forecast.py", "moon.py", "panel.py", "updates.py"):
         if HERE != target:
             shutil.copy2(HERE / name, target / name)
     HERE = target
