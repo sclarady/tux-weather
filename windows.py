@@ -73,7 +73,7 @@ user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
-TOPMOST = -1                                # HWND_TOPMOST
+BOTTOM, TOPMOST = 1, -1                     # HWND_BOTTOM, HWND_TOPMOST
 STYLE, ALWAYS_ON_TOP = -20, 0x8             # GWL_EXSTYLE, WS_EX_TOPMOST
 NEXT = 2                                    # GW_HWNDNEXT
 IN_PLACE = 0x1 | 0x2 | 0x10 | 0x400         # same size and spot, not activated, and not changed by Qt on the way
@@ -109,6 +109,9 @@ class OnDesktop(QObject):
         else:
             return
         if not found:       # an ordinary window is between the widget and the desktop, or the desktop is in front
-            # A program in the background may pass the desktop only by being marked as always on top.
-            # Going behind an ordinary window takes that mark away again.
+            # A program in the background may pass the desktop only by being marked as always on top, and after a click
+            # in the widget Windows ignores that unless it goes to the back first.
+            # Going behind an ordinary window takes the mark away again.
+            if not above:
+                user32.SetWindowPos(mine, BOTTOM, 0, 0, 0, 0, IN_PLACE)
             user32.SetWindowPos(mine, above or TOPMOST, 0, 0, 0, 0, IN_PLACE)
