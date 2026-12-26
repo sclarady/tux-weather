@@ -4,6 +4,8 @@ from pathlib import Path
 TOP = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(TOP))
 LOG = Path(os.environ["TEMP"]) / "look.txt"
+if sys.argv[1:] == ["app2"]:
+    import tux_weather as tw; sys.argv = ["x"]; sys.exit(tw.main())
 if sys.argv[1:] == ["app"]:
     import ctypes, tux_weather as tw, windows
     log = open(LOG, "w", buffering=1)
@@ -30,13 +32,25 @@ p = subprocess.Popen([sys.executable, __file__, "app"])
 t.wait(t.window); time.sleep(2); t.clear_desktop()
 n = subprocess.Popen(["notepad.exe"]); time.sleep(3)
 toggle = ["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"]
-for click in (False, True):
-    if click:
-        t.user32.SetCursorPos(*t.at(60, 440)); t.mouse(2); t.mouse(4); time.sleep(1)
-    for turn in range(2):
-        t.order("%.2f before click=%s" % (time.time(), click))
-        subprocess.run(toggle); time.sleep(1.5); t.order("%.2f shown" % time.time())
-        subprocess.run(toggle); time.sleep(1.5); t.order("%.2f back" % time.time())
+def drag():
+    x, y = t.at(400, 90); t.user32.SetCursorPos(x, y); time.sleep(.3); t.mouse(2)
+    for i in range(1, 11): t.user32.SetCursorPos(x - 6 * i, y - 4 * i); time.sleep(.03)
+    t.mouse(4); time.sleep(.5)
+def tile():
+    t.user32.SetCursorPos(*t.at(400, 380)); t.mouse(2); t.mouse(4); time.sleep(1)
+def menu():
+    t.user32.SetCursorPos(*t.at(783, 77)); t.mouse(2); t.mouse(4); time.sleep(1.5)
+    t.user32.keybd_event(0x1B, 0, 0, 0); t.user32.keybd_event(0x1B, 0, 2, 0); time.sleep(.5)
+def front():
+    h = t.user32.FindWindowW("Notepad", None); r = t.rect()
+    t.user32.MoveWindow(t.wintypes.HWND(h), r[0] + 100, r[1] + 80, 400, 300, True)
+    t.user32.SetCursorPos(*t.at(60, 440)); t.mouse(2); t.mouse(4); time.sleep(1)
+def second():
+    subprocess.Popen([sys.executable, __file__, "app2"]); time.sleep(3)
+for step in (second, drag, tile, menu, front):
+    step(); mark = time.time()
+    subprocess.run(toggle); time.sleep(1.5); t.order("%.2f %s shown" % (time.time(), step.__name__))
+    subprocess.run(toggle); time.sleep(1); 
 p.kill(); n.kill()
 lines, last = LOG.read_text().splitlines(), None
 for l in lines:
