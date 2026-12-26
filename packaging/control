@@ -4,7 +4,7 @@ Section: utils
 Priority: optional
 Architecture: all
 Depends: python3, python3-pyqt6, ca-certificates
-Recommends: wmctrl, fonts-ubuntu
+Recommends: wmctrl, fonts-ubuntu, xdg-utils
 Maintainer: Shawn M. Clarady <76752594+sclarady@users.noreply.github.com>
 Homepage: https://github.com/sclarady/tux-weather
 Description: Colorful 7-day weather forecast on the desktop

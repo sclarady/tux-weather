@@ -213,6 +213,7 @@ def main():
     pictures.mkdir(parents=True, exist_ok=True)
     check("installer finishes", install() == 0)
     check("program and Start menu entry are there", exe.is_file() and shortcut.is_file())
+    check("the user guide is there", (app_folder / "_internal/tux-weather-guide.pdf").is_file())
 
     settings.mkdir(parents=True, exist_ok=True)
     (settings / "settings.json").write_text(json.dumps({"place": {"name": "Sample Town", "area": "", "lat": 40.0, "lon": -100.0}, "size": 0.85}))
@@ -255,7 +256,15 @@ def main():
     mouse(2), mouse(4)
     time.sleep(1.5)
     picture("3-menu")
-    user32.keybd_event(0x1B, 0, 0, 0), user32.keybd_event(0x1B, 0, 2, 0)
+    for key in (0x26, 0x26, 0x26, 0x0D):            # up from the bottom to About Tux Weather, then Enter
+        user32.keybd_event(key, 0, 0, 0), user32.keybd_event(key, 0, 2, 0)
+        time.sleep(0.2)
+    about = wait(lambda: user32.FindWindowW(None, "About Tux Weather"), 8)
+    check("the About window opens", bool(about))
+    time.sleep(1)
+    picture("3-about")
+    user32.PostMessageW(wintypes.HWND(about), 0x10, 0, 0)          # WM_CLOSE
+    check("and closes, leaving the widget", bool(wait(lambda: not user32.IsWindowVisible(wintypes.HWND(about)), 8)) and bool(window()))
     time.sleep(0.5)
 
     note = subprocess.Popen(["notepad.exe"])

@@ -201,6 +201,40 @@ class WidgetTest(unittest.TestCase):
             w.tick()
             self.assertTrue(asked.called)
 
+    def test_about_window(self):
+        w = self.make(hide=True)
+        w.show_about()
+        box = w.about_dialog
+        self.addCleanup(box.close)
+        self.assertEqual(box.version, tw.VERSION)
+        self.assertTrue(box.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        w.time_up()
+        self.assertTrue(w.isVisible())          # it does not hide while this window is open
+        box.grab()
+        with mock.patch.object(w.updates, "look") as look, mock.patch.object(tw.QDesktopServices, "openUrl", return_value=True) as opened:
+            for name in ("Check for a new version", "User guide", "Project page", "Buy me a coffee"):
+                box.buttons[name].click()
+        look.assert_called_once_with(True)
+        self.assertEqual([c[0][0].toString().rsplit("/", 1)[1] for c in opened.call_args_list], [tw.GUIDE, "tux-weather", "sclarady"])
+        box.buttons["Close"].click()
+        self.assertFalse(box.isVisible())
+
+    def test_guide_is_for_this_version(self):
+        guide = Path(tw.__file__).parent / "docs" / tw.GUIDE
+        self.assertIn(b"Tux Weather %s User Guide" % tw.VERSION.encode(), guide.read_bytes(), "run docs/guide/make.sh")
+
+    def test_guide_opens_from_the_computer_or_else_online(self):
+        w = self.make()
+        with mock.patch.object(tw.QDesktopServices, "openUrl", side_effect=[True, False, True, True]) as opened:
+            w.show_guide()
+            self.assertTrue(Path(opened.call_args[0][0].toLocalFile()).is_file())
+            w.show_guide()                      # nothing here opens PDF files
+            self.assertEqual(opened.call_args[0][0].toString(), tw.GUIDE_ONLINE)
+            with mock.patch.object(tw, "HERE", self.folder):
+                w.show_guide()
+            self.assertEqual(opened.call_args[0][0].toString(), tw.GUIDE_ONLINE)
+        self.assertEqual(opened.call_count, 4)
+
     def test_opening_it_again_shows_it(self):
         w = self.make(hide=True)
         w.hide()
