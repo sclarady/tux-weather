@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Tux Weather: a colorful 7-day forecast that sits on the desktop. Drag it to any screen."""
 import argparse
+import hashlib
+import html
 import json
 import math
 import os
@@ -16,27 +18,34 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 if __name__ == "__main__" and os.environ.get("DISPLAY") and os.environ.get("QT_QPA_PLATFORM", "").split(":")[0] in ("", "wayland", "wayland-egl"):
     os.environ["QT_QPA_PLATFORM"] = "xcb"   # Wayland does not let a program put its window back where it was
 
 from PyQt6.QtCore import QLockFile, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QActionGroup, QBrush, QColor, QDesktopServices, QFont, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QTransform
-from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                             QMessageBox, QPushButton, QVBoxLayout, QWidget)
+from PyQt6.QtGui import QActionGroup, QBrush, QColor, QCursor, QDesktopServices, QFont, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QTransform
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                             QMessageBox, QPushButton, QTextBrowser, QVBoxLayout, QWidget)
 
+import alerts
 import art
 import forecast
+import moon
+from panel import Panel
 from updates import PAGE as DOWNLOAD_PAGE, Updates
 
 W, H = 840, 512
 CARD = QRectF(30, 50, 780, 424)
 GEAR = QRectF(768, 62, 30, 30)
 BANNER = QRectF(212, 57, 340, 34)
+ALERT = QRectF(58, 19, 470, 38)         # rises out of the top of the card
 FIND = QRectF(305, 330, 230, 50)
 SIZES = (("Small", 0.7), ("Medium", 0.85), ("Large", 1.0), ("Extra large", 1.25), ("Huge", 1.5))
 REFRESH, RETRY = 30 * 60, 3 * 60
+ALERT_REFRESH, ALERT_OLD = 5 * 60, 30 * 60
+SECONDS = 6                             # how long it stays visible when it is set to hide
 WHITE = QColor("#ffffff")
 A = Qt.AlignmentFlag
 
@@ -86,6 +95,10 @@ class Settings:
         self.place = place if good else None
         self.fahrenheit = saved.get("fahrenheit") is not False
         self.motion = saved.get("motion") is not False
+        self.warnings = saved.get("warnings") is not False
+        self.hide = saved.get("hide") is True
+        seconds = saved.get("seconds")
+        self.seconds = seconds if type(seconds) is int and 1 <= seconds <= 600 else SECONDS
         size = saved.get("size")
         self.size = size if size in [s for _, s in SIZES] else 1.0
         self.screen = saved.get("screen") if isinstance(saved.get("screen"), str) else ""
@@ -195,26 +208,60 @@ class PlaceDialog(QDialog):
             self.accept()
 
 
+class AlertDialog(QDialog):
+    """The full text of the warnings."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Severe weather warnings")
+        self.resize(560, 520)
+        self.text = QTextBrowser()
+        note = QLabel("From the US National Weather Service. In danger, follow your local officials, not this widget.", wordWrap=True)
+        close = QPushButton("Close", default=True)
+        close.clicked.connect(self.accept)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.text)
+        layout.addWidget(note)
+        layout.addWidget(close)
+
+    def fill(self, items):
+        lines = lambda text: "<p>%s</p>" % html.escape(text).replace("\n\n", "</p><p>").replace("\n", " ")
+        self.text.setHtml("<hr>".join(
+            "<h2 style='color:%s'>%s</h2>" % (art.WARNING[a["level"]][0], html.escape(a["event"])) + "<b>%s</b>" % lines(a["headline"]) * bool(a["headline"])
+            + lines(a["text"]) + ("<h3>What to do</h3>" + lines(a["advice"]) if a["advice"] else "") + lines(a["from"]) for a in items))
+
+
 class Weather(QWidget):
     _answer = pyqtSignal(int, object)
+    _warned = pyqtSignal(int, object)
 
     def __init__(self, folder, still=False):
         super().__init__()
         self.setWindowTitle("Tux Weather")
-        self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnBottomHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setMouseTracking(True)
         self.folder, self.opt = folder, Settings(folder)
+        self.set_layer()
         self.data, self.fetched, self.failed, self.busy, self.turn, self.next = None, 0, False, False, 0, 0
         self.day, self.hover = 0, None          # the day shown large, and what the mouse is over
         self.press = self.grab_at = None
         self.moved = False
         self.layers, self.layer_key = None, None
         self.dialog, self.update_tip = None, ""
-        self.motion, self.began = art.Motion(), time.monotonic()
+        self.alerts, self.alerts_at, self.alerts_next, self.alert_turn, self.alert_busy = [], 0, 0, 0, False
+        self.alert_dialog, self.known_alerts = None, set()
+        self.panel = Panel(self)
+        self.panel.pointed.connect(self.reveal)
+        self.panel.clicked.connect(self.reveal)
+        self.panel.asked_menu.connect(lambda: self.menu(QCursor.pos()))
+        self.linger = QTimer(self, singleShot=True, timeout=self.time_up)
+        self.motion, self.began, self.started = art.Motion(), time.monotonic(), time.time()
         self.updates = Updates(VERSION, folder / "updates.json", self)
         self.updates.checked.connect(self.show_update)
         self._answer.connect(self.receive)
+        self._warned.connect(self.receive_alerts)
+        self.mark_icon()
         self.back = QTimer(self, singleShot=True, interval=30000, timeout=lambda: self.select(0))
         self.resize_card()
         self.load_saved()
@@ -222,8 +269,6 @@ class Weather(QWidget):
             self.ticker = QTimer(self, interval=15000, timeout=self.tick)
             self.ticker.start()
             self.mover = QTimer(self, interval=66, timeout=self.update)
-            if self.opt.motion:
-                self.mover.start()
             QTimer.singleShot(0, self.tick)
 
     # --- weather ---
@@ -249,6 +294,9 @@ class Weather(QWidget):
         now = time.time()
         if self.opt.place and not self.busy and (now >= self.next or now < self.fetched):
             self.refresh()
+        if self.watched() and not self.alert_busy and (now >= self.alerts_next or now < self.alerts_at):
+            self.refresh_alerts()
+        self.mark_icon()
         self.update()
 
     def refresh(self):
@@ -279,6 +327,164 @@ class Weather(QWidget):
             self.data, self.fetched = data, time.time()
             write_json(self.folder / "last.json", {"place": self.opt.place, "fetched": self.fetched, "data": data})
         self.update()
+
+    # --- severe weather warnings ---
+
+    def watched(self):
+        return self.opt.warnings and alerts.covers(self.opt.place)
+
+    def refresh_alerts(self):
+        self.alert_busy = True
+        self.alert_turn += 1
+        turn, place = self.alert_turn, dict(self.opt.place)
+
+        def work():
+            try:
+                answer = alerts.fetch(place)
+            except Exception as err:
+                print("Warnings: %s" % err, file=sys.stderr)
+                answer = None
+            try:
+                self._warned.emit(turn, answer)
+            except RuntimeError:
+                pass                    # the widget closed meanwhile
+        threading.Thread(target=work, daemon=True).start()
+
+    def receive_alerts(self, turn, items):
+        if turn != self.alert_turn:     # for another town, or the warnings were turned off
+            return
+        self.alert_busy = False
+        self.alerts_next = time.time() + (RETRY if items is None else ALERT_REFRESH)
+        if items is None:               # keep the last ones until they run out
+            return
+        self.alerts, self.alerts_at = items, time.time()
+        events = {a["event"] for a in self.warned()}
+        fresh, self.known_alerts = events - self.known_alerts, events
+        self.mark_icon()
+        if fresh:
+            self.reveal()               # a new warning is worth a look, also when set to hide
+        self.update()
+
+    def forget_alerts(self):
+        self.alert_turn += 1
+        self.alerts, self.alerts_at, self.alerts_next, self.alert_busy, self.known_alerts = [], 0, 0, False, set()
+        self.mark_icon()
+
+    def warned(self):
+        return alerts.current(self.alerts)
+
+    def mark_icon(self):
+        first = next((a["event"] for a in self.warned()), "")
+        if first != getattr(self, "marked", None):
+            self.marked = first
+            self.panel.warn(first, QIcon(app_icon(64, bool(first))))
+
+    def until(self, stamp):
+        """When a warning ends, on the clock of the town."""
+        zone = timezone(timedelta(seconds=self.data["offset"])) if self.data else None
+        when = datetime.fromtimestamp(stamp, zone)
+        same = when.date() == datetime.now(zone).date()
+        return "until " + ("" if same else when.strftime("%a ")) + when.strftime("%I:%M %p").lstrip("0")
+
+    def show_alerts(self):
+        if self.alert_dialog is None:
+            self.alert_dialog = AlertDialog()
+        self.alert_dialog.fill(self.warned())
+        self.open_window(self.alert_dialog)
+
+    def lift(self, window):
+        """Keep its own windows above the widget, which is on top of everything when it is set to hide."""
+        window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.opt.hide)
+
+    def open_window(self, window):
+        if not window.isVisible():
+            self.lift(window)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    # --- hiding until the mouse points at the icon ---
+
+    def set_layer(self):
+        """On the desktop, under other windows, or above them when it only comes out for a moment."""
+        self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                            | (Qt.WindowType.WindowStaysOnTopHint if self.opt.hide else Qt.WindowType.WindowStaysOnBottomHint))
+
+    def start(self):
+        """Show it for the first time. When it is set to hide, it says hello for a moment."""
+        self.panel.connect_applet()
+        self.panel.set_on(self.opt.hide, 4000)
+        self.appear()
+        if self.opt.hide:
+            self.stay()
+
+    def appear(self):
+        self.put_back()
+        self.show()
+        self.put_back()                 # some window managers pick their own place for a new window
+        QTimer.singleShot(300, self.hide_panel_entry)
+
+    def reveal(self):
+        """Bring it out for the chosen number of seconds. Without the hide setting it is always there."""
+        if self.opt.hide:
+            if not self.isVisible():
+                self.appear()
+            if not self.in_use():
+                self.raise_()
+            self.stay()
+
+    def stay(self):
+        """Start counting from the beginning."""
+        if self.opt.hide:
+            self.linger.start(self.opt.seconds * 1000)
+
+    def in_use(self):
+        """A button held down, an open menu, or one of its own windows."""
+        return (self.press is not None or QApplication.activePopupWidget() is not None
+                or any(isinstance(w, QDialog) and w.isVisible() for w in QApplication.topLevelWidgets()))
+
+    def time_up(self):
+        if self.opt.hide:
+            self.stay() if self.in_use() else self.hide()
+
+    def set_hide(self, on):
+        self.opt.hide = on
+        self.opt.save()
+        self.linger.stop()
+        self.panel.set_on(on)
+        self.set_layer()                # this takes the window away for a moment
+        self.appear()
+        self.stay()
+        if on and not self.panel.applet.there and "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", ""):
+            self.explain("Log out and back in once, so that KDE loads the Tux Weather icon that notices the mouse.\n\n"
+                         "Until then, click the icon to see the forecast.")
+        elif on and not self.panel.reachable():
+            self.explain("No place for an icon was found on this desktop.\n\nTo see the forecast, open Tux Weather again from the applications menu.")
+
+    def explain(self, text):
+        box = QMessageBox(QMessageBox.Icon.Information, "Tux Weather", text)
+        self.lift(box)
+        box.exec()
+        self.stay()
+
+    def set_seconds(self, seconds):
+        self.opt.seconds = seconds
+        self.opt.save()
+        self.stay()
+
+    def ask_seconds(self):
+        seconds, good = QInputDialog.getInt(None, "Tux Weather", "Seconds to stay visible:", self.opt.seconds, 1, 600,
+                                           flags=Qt.WindowType.WindowStaysOnTopHint)
+        if good:
+            self.set_seconds(seconds)
+
+    def showEvent(self, event):
+        if self.opt.motion and hasattr(self, "mover"):
+            self.mover.start()
+
+    def hideEvent(self, event):
+        if hasattr(self, "mover"):
+            self.mover.stop()
 
     def days(self):
         return forecast.upcoming(self.data) if self.data else []
@@ -315,8 +521,12 @@ class Weather(QWidget):
 
     def image(self, p, kind, day, rect):
         ratio = self.scale * self.devicePixelRatioF()
-        picture = art.icon(kind, day, rect.width(), ratio)
+        picture = art.icon(kind, day, rect.width(), ratio, *(() if day else self.moon_look()))
         p.drawPixmap(rect, picture, QRectF(picture.rect()))
+
+    def moon_look(self):
+        """The moon's angle now, and whether the town is south of the equator, where it looks mirrored."""
+        return moon.angle(datetime.now(timezone.utc)), bool(self.opt.place and self.opt.place["lat"] < 0)
 
     def glass(self, p, rect, radius, strength=38):
         p.setPen(QPen(QColor(255, 255, 255, 70), 1))
@@ -388,10 +598,36 @@ class Weather(QWidget):
                   ("Wind", self.speed(now["wind"] if today else day["wind"])),
                   ("Sunrise", clock(day["sunrise"])), ("Sunset", clock(day["sunset"]))]
         for i, (name, value) in enumerate(chips):
-            rect = QRectF(306 + (i % 2) * 129, 112 + (i // 2) * 49, 122, 43)
+            rect = QRectF(306 + (i % 2) * 129, 108 + (i // 2) * 44, 122, 39)
             self.glass(p, rect, 13)
-            self.write(p, QRectF(rect.left() + 11, rect.top() + 4, 102, 15), name, 11, QFont.Weight.Medium)
-            self.write(p, QRectF(rect.left() + 11, rect.top() + 18, 102, 21), value, 17, QFont.Weight.Bold)
+            self.write(p, QRectF(rect.left() + 11, rect.top() + 3, 102, 15), name, 11, QFont.Weight.Medium)
+            self.write(p, QRectF(rect.left() + 11, rect.top() + 16, 102, 21), value, 17, QFont.Weight.Bold)
+        self.paint_moon(p, day["date"], QRectF(306, 240, 251, 43))
+
+    def paint_moon(self, p, date, rect):
+        look = moon.on(date, self.data["offset"], datetime.now(timezone.utc))
+        self.glass(p, rect, 13)
+        art.draw_moon(p, rect.left() + 25, rect.center().y(), 14, look["angle"], self.moon_look()[1])
+        self.write(p, QRectF(rect.left() + 52, rect.top() + 4, 192, 15), "Moon %d%% lit · %s" % (round(look["lit"] * 100), look["next"]), 11, QFont.Weight.Medium)
+        self.write(p, QRectF(rect.left() + 52, rect.top() + 18, 192, 21), look["name"], 17, QFont.Weight.Bold)
+
+    def paint_alert(self, p, items):
+        first = items[0]
+        rect = ALERT.translated(0, -3 if self.hover == "alert" else 0)
+        a, b = art.WARNING[first["level"]]
+        art.shadow(p, rect, 19, 9, 130, 5)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(art.mix(b, "#0a0838", 0.45))
+        p.drawRoundedRect(rect.translated(0, 3), 19, 19)
+        p.setBrush(art.down(rect, (0, a), (1, b)))
+        p.setPen(QPen(QColor(255, 255, 255, 170), 1.2))
+        p.drawRoundedRect(rect, 19, 19)
+        art.draw_warning(p, rect.left() + 25, rect.center().y(), 9)
+        more = " · +%d more" % (len(items) - 1) if len(items) > 1 else ""
+        when = (self.until(first["until"]) if first["until"] else "") + more
+        self.write(p, QRectF(rect.left() + 46, rect.top(), 240, 38), first["event"], 17, QFont.Weight.Bold)
+        self.write(p, QRectF(rect.left() + 292, rect.top(), 150, 38), when.removeprefix(" · "), 13, QFont.Weight.DemiBold, A.AlignRight | A.AlignVCenter)
+        self.write(p, QRectF(rect.right() - 25, rect.top() - 1, 14, 38), "›", 20, QFont.Weight.Bold, A.AlignCenter)
 
     def status(self):
         if not self.data:
@@ -399,7 +635,8 @@ class Weather(QWidget):
         when = datetime.fromtimestamp(self.fetched)
         late = time.time() - self.fetched > 2 * 60 * 60
         text = when.strftime("%a ").lstrip() * late + when.strftime("%I:%M %p").lstrip("0")
-        return ("Offline · last updated " if self.failed else "Updated ") + text
+        blind = self.watched() and time.time() - self.alerts_at > ALERT_OLD and time.time() - self.started > 60
+        return ("Offline · last updated " if self.failed else "Updated ") + text + " · could not check for warnings" * blind
 
     def paint_layers(self):
         """Everything that stands still, as two images: behind and in front of the moving parts."""
@@ -407,7 +644,7 @@ class Weather(QWidget):
         self.day = self.day if self.day < len(days) else 0
         kind, light = self.shown()
         key = (self.width(), ratio, self.day, self.hover, self.fetched, self.failed, self.opt.fahrenheit, self.update_tip,
-               str(self.opt.place), days[0]["date"] if days else "", self.status())
+               str(self.opt.place), days[0]["date"] if days else "", self.status(), str(self.warned()))
         if key == self.layer_key:
             return
         self.layer_key, self.layers = key, []
@@ -464,6 +701,8 @@ class Weather(QWidget):
         else:
             self.write(p, QRectF(60, 130, 460, 50), self.opt.place["name"], 36, QFont.Weight.Bold)
             self.write(p, QRectF(60, 182, 480, 28), "Getting your forecast…" if self.busy and not self.failed else self.status(), 18)
+        if self.warned():
+            self.paint_alert(p, self.warned())
         # the gear
         self.glass(p, GEAR, 15, 80 if self.hover == "gear" else 36)
         p.save()
@@ -528,6 +767,8 @@ class Weather(QWidget):
                 return "download"
             if self.close_rect().contains(point):
                 return "dismiss"
+        if self.warned() and ALERT.adjusted(0, -3, 0, 3).contains(point):
+            return "alert"
         if GEAR.adjusted(-4, -4, 4, 4).contains(point):
             return "gear"
         if not self.opt.place:
@@ -541,6 +782,7 @@ class Weather(QWidget):
             self.update()
 
     def mousePressEvent(self, event):
+        self.stay()
         if event.button() == Qt.MouseButton.LeftButton:
             self.press, self.moved = event.globalPosition().toPoint(), False
             self.grab_at = self.press - self.pos()
@@ -559,6 +801,7 @@ class Weather(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or self.press is None:
             return
         self.press = None
+        self.stay()
         if self.moved:
             self.hover = None
             self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -568,6 +811,8 @@ class Weather(QWidget):
         spot = self.spot(event.position())
         if spot == "gear":
             self.menu(event.globalPosition().toPoint())
+        elif spot == "alert":
+            self.show_alerts()
         elif spot == "find":
             self.choose_place()
         elif spot == "download":
@@ -668,6 +913,16 @@ class Weather(QWidget):
             item.setCheckable(True)
             item.setChecked(on)
             item.toggled.connect(action)
+        switch(menu, "Hide until I point at its icon", self.opt.hide, lambda on: QTimer.singleShot(0, lambda: self.set_hide(on)))
+        times = menu.addMenu("Stay visible for")
+        times.setEnabled(self.opt.hide)
+        choices = [(n, "%d seconds" % n) for n in sorted({3, SECONDS, 10, 15, 30, self.opt.seconds})]
+        group(times, [(name + " (standard)" * (n == SECONDS), n) for n, name in choices], self.opt.seconds, self.set_seconds)
+        times.addAction("Other…", self.ask_seconds)
+        menu.addSeparator()
+        covered = not self.opt.place or alerts.covers(self.opt.place)
+        switch(menu, "Severe weather warnings" + ("" if covered else " (US only)"), self.opt.warnings and covered, self.set_warnings)
+        menu.actions()[-1].setEnabled(covered)
         switch(menu, "Moving scenery", self.opt.motion, self.set_motion)
         switch(menu, "Start when I log in", login_entry().exists(), self.change_login)
         news = menu.addMenu("New versions")
@@ -678,6 +933,7 @@ class Weather(QWidget):
         menu.addAction("Close Tux Weather", QApplication.quit)
         menu.exec(at)
         menu.deleteLater()
+        self.stay()
 
     def set_units(self, fahrenheit):
         self.opt.fahrenheit = fahrenheit
@@ -698,6 +954,12 @@ class Weather(QWidget):
         self.mover.start() if on else self.mover.stop()
         self.update()
 
+    def set_warnings(self, on):
+        self.opt.warnings = on
+        self.opt.save()
+        self.forget_alerts()
+        self.tick()
+
     def change_login(self, on):
         try:
             set_login(on)
@@ -708,17 +970,16 @@ class Weather(QWidget):
         if self.dialog is None:
             self.dialog = PlaceDialog()
             self.dialog.chosen.connect(self.set_place)
-        self.dialog.show()
-        self.dialog.raise_()
-        self.dialog.activateWindow()
+        self.open_window(self.dialog)
         self.dialog.box.setFocus()
         self.dialog.box.selectAll()
 
     def set_place(self, place):
         self.opt.place, self.data, self.fetched, self.failed, self.day = place, None, 0, False, 0
         self.opt.save()
+        self.forget_alerts()
         self.refresh()
-        self.update()
+        self.tick()
 
     # --- new versions ---
 
@@ -736,6 +997,7 @@ class Weather(QWidget):
             self.update()
             return
         box = QMessageBox(QMessageBox.Icon.Information, "Tux Weather", "")
+        self.lift(box)
         if not worked:
             box.setText("Could not check for a new version. Please try again later.")
         elif version:
@@ -747,7 +1009,7 @@ class Weather(QWidget):
         box.exec()
 
 
-def app_icon(size=256):
+def app_icon(size=256, warning=False):
     image = QPixmap(size, size)
     image.fill(Qt.GlobalColor.transparent)
     p = QPainter(image)
@@ -759,6 +1021,10 @@ def app_icon(size=256):
     p.translate(18, 18)
     p.scale(2.2, 2.2)
     art.draw_icon(p, "partly")
+    if warning:
+        p.setBrush(QColor("#c0183c"))
+        p.drawEllipse(QPointF(74, 74), 27, 27)
+        art.draw_warning(p, 74, 72, 13)
     p.end()
     return image
 
@@ -768,7 +1034,7 @@ def install():
     global HERE
     target = DATA / "tux-weather"
     target.mkdir(parents=True, exist_ok=True)
-    for name in ("tux_weather.py", "art.py", "forecast.py", "updates.py"):
+    for name in ("tux_weather.py", "alerts.py", "art.py", "forecast.py", "moon.py", "panel.py", "updates.py"):
         if HERE != target:
             shutil.copy2(HERE / name, target / name)
     HERE = target
@@ -790,7 +1056,43 @@ def sample(kind="mixed", day=True):
         date = (start + timedelta(days=i)).strftime("%Y-%m-%d")
         days.append({"date": date, "code": code, "high": (21, 27, 17, 14, 1, 8, 12)[i], "low": (11, 15, 9, 6, -7, -2, 3)[i],
                      "rain": (10, 0, 80, 90, 70, 20, 5)[i], "wind": 18.0, "uv": 4.2, "sunrise": date + "T08:01", "sunset": date + "T17:06"})
-    return {"offset": 0, "days": days, "now": {"temp": 18.4, "feels": 17.0, "humidity": 60, "code": codes[0], "wind": 14.0, "day": day}}
+    cold = 22 if kind == "snow" else 0
+    for item in days:
+        item.update(high=item["high"] - cold, low=item["low"] - cold)
+    return {"offset": 0, "days": days, "now": {"temp": 18.4 - cold, "feels": 17.0 - cold, "humidity": 60, "code": codes[0], "wind": 14.0, "day": day}}
+
+
+def sample_alerts():
+    text = ("Heavy snow expected. Total accumulations of 8 to 12 inches. Winds could gust as high as 45 mph.\n\n"
+            "This is made-up text for pictures and tests.")
+    return [{"id": "1", "event": "Winter Storm Warning", "level": "Severe", "until": time.time() + 9 * 3600, "headline": "Winter Storm Warning for Sample County",
+             "text": text, "advice": "If you must travel, keep a flashlight, food, and water in your vehicle.", "from": "Sample Office"},
+            {"id": "2", "event": "Flood Watch", "level": "Severe", "until": time.time() + 30 * 3600, "headline": "", "text": text, "advice": "", "from": "Sample Office"}]
+
+
+def call_name(folder):
+    """Where a second start of the program finds the first: a file on Linux, a pipe name on Windows."""
+    return str(folder / "show.sock") if os.name == "posix" else "tux-weather-" + hashlib.sha256(str(folder).encode()).hexdigest()[:16]
+
+
+def call_running(folder):
+    """Ask the copy that is already running to show itself."""
+    call = QLocalSocket()
+    call.connectToServer(call_name(folder))
+    return call.waitForConnected(1000)
+
+
+def answer_calls(widget, folder):
+    server = QLocalServer(widget)
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    QLocalServer.removeServer(call_name(folder))        # left behind after a crash
+
+    def called():
+        server.nextPendingConnection().deleteLater()
+        widget.reveal()
+    server.newConnection.connect(called)
+    if not server.listen(call_name(folder)):
+        print("Opening it a second time will not show it: %s" % server.errorString(), file=sys.stderr)
 
 
 def main():
@@ -799,11 +1101,13 @@ def main():
     parser.add_argument("--preview", metavar="PNG", help="save a picture using made-up weather")
     parser.add_argument("--kind", default="mixed", choices=["mixed", *art.SKY], help="weather for --preview")
     parser.add_argument("--night", action="store_true", help="night for --preview")
+    parser.add_argument("--warning", action="store_true", help="made-up severe weather warnings for --preview")
     args = parser.parse_args()
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Tux Weather")
     app.setDesktopFileName("tux-weather")
     app.setQuitOnLastWindowClosed(False)
+    app.setQuitLockEnabled(False)       # or it would end when the panel icon goes away while the widget is hidden
     app.setWindowIcon(QIcon(app_icon()))
     if args.install:
         install()
@@ -813,6 +1117,7 @@ def main():
         with tempfile.TemporaryDirectory() as folder:
             widget = Weather(Path(folder), still=True)
             widget.opt.place, widget.data, widget.fetched = {"name": "Sample Town", "lat": 0, "lon": 0}, sample(args.kind, not args.night), time.time()
+            widget.alerts = sample_alerts() if args.warning else []
             widget.began -= 20
             return 0 if widget.grab().save(args.preview) else 1
     folder = CONFIG / "tux-weather"
@@ -820,13 +1125,12 @@ def main():
     lock = QLockFile(str(folder / "running.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(100):
+        call_running(folder)
         print("Tux Weather is already running.", file=sys.stderr)
         return 0
     widget = Weather(folder)
-    widget.put_back()
-    widget.show()
-    widget.put_back()
-    QTimer.singleShot(300, widget.hide_panel_entry)
+    answer_calls(widget, folder)
+    widget.start()
     widget.updates.start()
     return app.exec()
 

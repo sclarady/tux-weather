@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{"Name": "Shawn M. Clarady"}],
+        "Category": "Environment and Weather",
+        "Description": "Point at it to see a hidden Tux Weather",
+        "EnabledByDefault": true,
+        "Icon": "tux-weather",
+        "Id": "io.github.sclarady.tuxweather",
+        "License": "GPL-3.0",
+        "Name": "Tux Weather",
+        "Version": "@VERSION@",
+        "Website": "https://github.com/sclarady/tux-weather"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "ApplicationStatus"
+}
