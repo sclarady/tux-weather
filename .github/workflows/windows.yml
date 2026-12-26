@@ -5,6 +5,10 @@ name: Windows
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to add the installer to, such as 1.1.0. Leave empty to only test.
+        default: ""
   release:
     types: [published]
 
@@ -51,7 +55,7 @@ jobs:
             pictures/
 
   attach:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || inputs.tag != ''
     needs: [tests, installer]
     runs-on: ubuntu-latest
     permissions:
@@ -63,4 +67,4 @@ jobs:
       - run: gh release upload "$TAG" dist/tux-weather_"$TAG"_windows_setup.exe --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
