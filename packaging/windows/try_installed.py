@@ -1,0 +1,198 @@
+"""Tries the real installer and the installed program on a Windows PC, the way a person would use them.
+
+For test machines only: it installs, moves the mouse, clicks, and removes the program and its settings.
+Usage: python try_installed.py <setup.exe> <folder for pictures>
+"""
+import ctypes
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import winreg
+from ctypes import wintypes
+from pathlib import Path
+
+from PyQt6.QtWidgets import QApplication
+
+setup, pictures = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+app_folder = Path(os.environ["LOCALAPPDATA"]) / "Programs/Tux Weather"
+exe = app_folder / "Tux Weather.exe"
+settings = Path(os.environ["APPDATA"]) / "tux-weather"
+shortcut = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Tux Weather.lnk"
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+user32 = ctypes.WinDLL("user32")
+user32.FindWindowW.restype = user32.GetWindow.restype = user32.WindowFromPoint.restype = user32.GetAncestor.restype = wintypes.HWND
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.GetWindow.argtypes = user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+qt = QApplication(sys.argv[:1])
+failures = []
+
+
+def check(what, good, note=""):
+    print("%s  %s  %s" % ("ok  " if good else "FAIL", what, note), flush=True)
+    if not good:
+        failures.append(what)
+
+
+def wait(test, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        answer = test()
+        if answer:
+            return answer
+        time.sleep(0.25)
+    return test()
+
+
+def picture(name):
+    pictures.mkdir(parents=True, exist_ok=True)
+    qt.primaryScreen().grabWindow(0).save(str(pictures / (name + ".png")))
+
+
+def running():
+    out = subprocess.run(["tasklist", "/fi", "imagename eq Tux Weather.exe", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
+    return out.count("Tux Weather.exe")
+
+
+def window():
+    found = user32.FindWindowW(None, "Tux Weather")
+    return found if found and user32.IsWindowVisible(found) else None
+
+
+def rect():
+    r = wintypes.RECT()
+    user32.GetWindowRect(window(), ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def saved():
+    try:
+        return json.loads((settings / "settings.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def mouse(flag):
+    user32.mouse_event(flag, 0, 0, 0, 0)
+    time.sleep(0.15)
+
+
+def at(x, y):
+    """A point of the 840 by 512 card, as a point on the screen."""
+    left, top, right, bottom = rect()
+    return round(left + x * (right - left) / 840), round(top + y * (bottom - top) / 512)
+
+
+def install():
+    done = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=" + str(pictures / "install.log")], timeout=300)
+    return done.returncode
+
+
+def main():
+    pictures.mkdir(parents=True, exist_ok=True)
+    check("installer finishes", install() == 0)
+    check("program and Start menu entry are there", exe.is_file() and shortcut.is_file())
+
+    settings.mkdir(parents=True, exist_ok=True)
+    (settings / "settings.json").write_text(json.dumps({"place": {"name": "Sample Town", "area": "", "lat": 40.0, "lon": -100.0}, "size": 0.85}))
+    subprocess.Popen([str(exe)])
+    check("window opens", bool(wait(window)))
+    check("a real forecast arrives over the internet", bool(wait(lambda: (settings / "last.json").is_file(), 60)))
+    # The shared address of a test machine can be over GitHub's limit, so this is only reported.
+    wait(lambda: (settings / "updates.json").is_file(), 30)
+    updates = settings / "updates.json"
+    print("note  update check:", updates.read_text() if updates.is_file() else "no answer yet", flush=True)
+    time.sleep(1)
+    picture("1-open")
+
+    subprocess.Popen([str(exe)])
+    time.sleep(5)
+    check("a second copy does not open", running() == 1, "%d running" % running())
+    check("no taskbar button", bool(user32.GetWindowLongW(window(), -20) & 0x80))
+
+    before, (x, y) = rect(), at(400, 90)
+    user32.SetCursorPos(x, y)
+    time.sleep(0.3)
+    under = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2)
+    check("the mouse reaches the card", under == window())
+    mouse(2)
+    for step in range(1, 11):
+        user32.SetCursorPos(x - 6 * step, y - 4 * step)
+        time.sleep(0.03)
+    mouse(4)
+    time.sleep(0.5)
+    after = rect()
+    check("dragging moves it", (after[0] - before[0], after[1] - before[1]) == (-60, -40), "%s to %s" % (before, after))
+    check("its place is remembered", isinstance(saved().get("spot"), list), str(saved().get("spot")))
+
+    user32.SetCursorPos(*at(400, 380))
+    mouse(2), mouse(4)
+    time.sleep(1)
+    picture("2-another-day")
+
+    user32.SetCursorPos(*at(783, 77))
+    mouse(2), mouse(4)
+    time.sleep(1.5)
+    picture("3-menu")
+    user32.keybd_event(0x1B, 0, 0, 0), user32.keybd_event(0x1B, 0, 2, 0)
+    time.sleep(0.5)
+
+    note = subprocess.Popen(["notepad.exe"])
+    time.sleep(4)
+    other = user32.GetForegroundWindow()
+    user32.MoveWindow(wintypes.HWND(other), after[0] + 100, after[1] + 80, 400, 300, True)
+    user32.SetCursorPos(*at(60, 440))
+    mouse(2), mouse(4)
+    time.sleep(1)
+    middle = wintypes.POINT(after[0] + 300, after[1] + 230)
+    top = user32.GetAncestor(user32.WindowFromPoint(middle), 2)
+    picture("4-behind-other-windows")
+    check("it stays behind other windows, even when clicked", top != window())
+    note.kill()
+    subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+
+    subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"], timeout=60)
+    time.sleep(3)
+    picture("5-show-desktop")
+    if window():
+        x, y = at(400, 90)
+        seen = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2) == window()
+    else:
+        seen = False
+    print("note  still in view after Show desktop:", seen, flush=True)
+    subprocess.run(["powershell", "-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).ToggleDesktop()"], timeout=60)
+    time.sleep(2)
+
+    place = rect()
+    check("installing over a running copy works", install() == 0 and exe.is_file())
+    subprocess.run(["taskkill", "/f", "/im", "Tux Weather.exe"], capture_output=True)
+    subprocess.Popen([str(exe)])
+    check("it opens again", bool(wait(window)))
+    time.sleep(1)
+    check("in the same place", rect() == place, "%s, was %s" % (rect(), place))
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+        winreg.SetValueEx(key, "Tux Weather", 0, winreg.REG_SZ, '"%s"' % exe)
+    gone = subprocess.run([str(app_folder / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=300)
+    check("uninstaller finishes", gone.returncode == 0)
+    check("it closes the program and removes everything", bool(wait(lambda: not running() and not app_folder.exists() and not shortcut.exists())))
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as key:
+        try:
+            winreg.QueryValueEx(key, "Tux Weather")
+            left = True
+        except FileNotFoundError:
+            left = False
+    check("it no longer starts at login", not left)
+    shutil.rmtree(settings, ignore_errors=True)
+    print("\n%d problem(s)" % len(failures))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
