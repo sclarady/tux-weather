@@ -1,12 +1,12 @@
 # Tux Weather
 
-A colorful 7-day weather forecast that sits on your Linux desktop. The sky changes with the weather and the time of day, rain and snow fall, and you can drag it to any screen.
+A colorful 7-day weather forecast that sits on your Linux or Windows desktop. The sky changes with the weather and the time of day, rain and snow fall, and you can drag it to any screen.
 
 ![Tux Weather showing seven days of made-up weather](docs/assets/day.png)
 
 ![Tux Weather on a clear night](docs/assets/night.png)
 
-## Install
+## Install on Linux
 
 1. Download `tux-weather_1.0.0_all.deb` from the [newest release](https://github.com/sclarady/tux-weather/releases/latest).
 2. Double-click it and choose Install, or run this in the folder that holds it:
@@ -19,6 +19,14 @@ A colorful 7-day weather forecast that sits on your Linux desktop. The sky chang
 
 It is made for Debian-based systems that have PyQt6, such as Ubuntu and Kubuntu. It has been tested on Ubuntu 26.04 with the KDE Plasma desktop.
 
+## Install on Windows
+
+1. Download the file ending in `_windows_setup.exe` from the [newest release](https://github.com/sclarady/tux-weather/releases/latest).
+2. Double-click it. Windows may say "Windows protected your PC", because the file is not signed by a paid certificate. If you downloaded it from the page above, click **More info**, then **Run anyway**.
+3. Leave **Open Tux Weather** checked at the end, click **Choose your town**, and type your town or ZIP code.
+
+It does not need an administrator password. It is made for 64-bit Windows 11, and Windows 10 version 1809 or later. It has been tested automatically on Windows Server 2025, but not yet on a Windows 10 or 11 PC.
+
 ## Use
 
 - **Move it:** drag it anywhere, on any screen. It remembers its place, and shrinks to fit a narrow screen.
@@ -26,7 +34,7 @@ It is made for Debian-based systems that have PyQt6, such as Ubuntu and Kubuntu.
 - **Change it:** click the gear, or right-click, for the town, Fahrenheit or Celsius, size, moving scenery, and starting when you log in.
 - **Close it:** right-click it and choose Close Tux Weather.
 
-The forecast is refreshed every half hour. When you are offline it keeps showing the last one. Settings are saved in `~/.config/tux-weather`.
+The forecast is refreshed every half hour. When you are offline it keeps showing the last one. Settings are saved in `~/.config/tux-weather`, or `%APPDATA%\tux-weather` on Windows.
 
 ## What it sends
 
@@ -35,7 +43,14 @@ The forecast is refreshed every half hour. When you are offline it keeps showing
 
 ## Build from source
 
-Run `./build.sh` to make the .deb in `dist/`. To run the tests:
+Run `./build.sh` to make the .deb in `dist/`. On Windows, install Python and [Inno Setup 6](https://jrsoftware.org/isinfo.php), then make the installer with:
+
+```bat
+python -m pip install -r packaging/windows/requirements.txt
+python packaging/windows/build.py
+```
+
+To run the tests:
 
 ```sh
 python3 -m unittest discover -s tests
@@ -43,9 +58,13 @@ python3 -m unittest discover -s tests
 
 ## Remove
 
+On Linux:
+
 ```sh
 sudo apt remove tux-weather
 ```
+
+On Windows, open **Settings > Apps > Installed apps**, find Tux Weather, and choose Uninstall.
 
 ## Support
 
