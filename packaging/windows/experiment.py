@@ -13,16 +13,53 @@ if sys.argv[1:] == ["app"]:
     raw = ctypes.WinDLL("user32", use_last_error=True)
     raw.SetWindowPos.argtypes = windows.user32.SetWindowPos.argtypes
     real, look = windows.user32, windows.OnDesktop.look
+    F = 0x1 | 0x2 | 0x10
+    Q = F | 0x400
+    from PyQt6.QtWidgets import QWidget
+    from PyQt6.QtCore import Qt
+    state = {"n": 0}
+    def top(h): return bool(real.GetWindowLongW(h, -20) & 8)
+    def helper():
+        if "h" not in state:
+            w = state["h"] = QWidget(); w.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+            w.setGeometry(-50, -50, 1, 1); w.winId()
+        return int(state["h"].winId())
+    def after_tops(h):
+        x, tops = real.GetTopWindow(None), []
+        while x:
+            if top(x): tops.append(x)
+            x = real.GetWindow(x, 2)
+        out = []
+        for x in reversed(tops):
+            raw.SetWindowPos(h, x, 0, 0, 0, 0, Q); out.append(top(h))
+            if top(h): break
+        return out
+    def by_helper(h):
+        g = helper(); raw.SetWindowPos(g, -1, 0, 0, 0, 0, Q); a = top(g)
+        raw.SetWindowPos(h, g, 0, 0, 0, 0, Q); return a
+    tries = {
+        "plain": lambda h: raw.SetWindowPos(h, -1, 0, 0, 0, 0, Q),
+        "not then top": lambda h: (raw.SetWindowPos(h, -2, 0, 0, 0, 0, Q), raw.SetWindowPos(h, -1, 0, 0, 0, 0, Q)),
+        "bottom then top": lambda h: (raw.SetWindowPos(h, 1, 0, 0, 0, 0, Q), raw.SetWindowPos(h, -1, 0, 0, 0, 0, Q)),
+        "TOP then topmost": lambda h: (raw.SetWindowPos(h, 0, 0, 0, 0, 0, Q), raw.SetWindowPos(h, -1, 0, 0, 0, 0, Q)),
+        "no owner order": lambda h: raw.SetWindowPos(h, -1, 0, 0, 0, 0, Q | 0x200),
+        "async": lambda h: raw.SetWindowPos(h, -1, 0, 0, 0, 0, Q | 0x4000),
+        "after each top": after_tops,
+        "helper": by_helper,
+        "twice": lambda h: [raw.SetWindowPos(h, -1, 0, 0, 0, 0, Q) for _ in range(3)],
+    }
+    raw.GetForegroundWindow.restype = ctypes.c_void_p
     class Spy:
         def __getattr__(self, name): return getattr(real, name)
-        def SetWindowPos(self, *a):
-            ctypes.set_last_error(0); r = raw.SetWindowPos(*a)
-            log.write("%.2f set after=%s r=%s err=%s ex=%x\n" % (time.time(), a[1], r, ctypes.get_last_error(), real.GetWindowLongW(a[0], -20)))
+        def SetWindowPos(self, h, after, *a):
+            if after != -1:
+                raw.SetWindowPos(h, after, *a); log.write("%.2f down top=%s\n" % (time.time(), top(h))); return
+            fg = raw.GetForegroundWindow(); k = ctypes.create_unicode_buffer(64); real.GetClassNameW(fg, k, 64)
+            log.write("%.2f failing; front=%s mine=%s\n" % (time.time(), k.value, fg == h))
+            for name, act in tries.items():
+                raw.SetWindowPos(h, 1, 0, 0, 0, 0, Q)
+                r = act(h); log.write("   %-18s top=%s r=%s\n" % (name, top(h), r))
     windows.user32 = Spy()
-    def spied(self):
-        log.write("%.2f look visible=%s flags=%s\n" % (time.time(), self.widget.isVisible(), self.widget.windowFlags()))
-        look(self)
-    windows.OnDesktop.look = spied
     sys.argv = ["x"]; sys.exit(tw.main())
 settings = Path(os.environ["APPDATA"]) / "tux-weather"; settings.mkdir(parents=True)
 (settings / "settings.json").write_text(json.dumps({"place": {"name": "Sample Town", "area": "", "lat": 40.0, "lon": -100.0}, "size": 0.85}))
@@ -47,13 +84,11 @@ def front():
     t.user32.SetCursorPos(*t.at(60, 440)); t.mouse(2); t.mouse(4); time.sleep(1)
 def second():
     subprocess.Popen([sys.executable, __file__, "app2"]); time.sleep(3)
-for step in (second, drag, tile, menu, front):
-    step(); mark = time.time()
-    subprocess.run(toggle); time.sleep(1.5); t.order("%.2f %s shown" % (time.time(), step.__name__))
-    subprocess.run(toggle); time.sleep(1); 
+for step in (tile, front, front):
+    step()
+    subprocess.run(toggle); time.sleep(1); t.order("%.2f %s shown" % (time.time(), step.__name__))
+    subprocess.run(toggle); time.sleep(1)
 p.kill(); n.kill()
 lines, last = LOG.read_text().splitlines(), None
-for l in lines:
-    if l.split(" ", 1)[1] != last: print("log", l)
-    last = l.split(" ", 1)[1]
+for l in lines: print("log", l)
 print("log lines", len(lines))
