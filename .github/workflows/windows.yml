@@ -1,9 +1,12 @@
 # Builds the Windows installer on a real Windows machine and tries it there.
+# When a release is published, the installer is added to it a few minutes later.
 name: Windows
 
 on:
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -46,3 +49,18 @@ jobs:
           path: |
             dist/*_windows_setup.exe
             pictures/
+
+  attach:
+    if: github.event_name == 'release'
+    needs: [tests, installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tux-weather-windows
+      - run: gh release upload "$TAG" dist/tux-weather_"$TAG"_windows_setup.exe --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
