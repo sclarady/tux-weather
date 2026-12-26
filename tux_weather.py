@@ -840,6 +840,8 @@ def main():
     widget.show()
     widget.put_back()
     QTimer.singleShot(300, widget.hide_panel_entry)
+    if WINDOWS:
+        windows.OnDesktop(widget)
     widget.updates.start()
     return app.exec()
 
