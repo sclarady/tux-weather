@@ -1,0 +1,11 @@
+Tux Weather for Windows is packed together with these programs, so nothing else has to be installed:
+
+Python          Python Software Foundation License   https://www.python.org/
+PyQt6           GPL-3.0                              https://www.riverbankcomputing.com/software/pyqt/
+Qt 6            LGPL-3.0 / GPL-3.0                   https://www.qt.io/
+certifi         MPL-2.0                              https://github.com/certifi/python-certifi
+PyInstaller     GPL-2.0 with an exception            https://pyinstaller.org/
+
+Their source code is available at those addresses. The exact versions used are listed in
+packaging/windows/requirements.txt at https://github.com/sclarady/tux-weather.
+Weather data by Open-Meteo.com (CC BY 4.0).

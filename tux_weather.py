@@ -16,9 +16,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+WINDOWS = sys.platform == "win32"
+CONFIG = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") if WINDOWS else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 VERSION = "1.1.0"
+FONT = "Segoe UI" if WINDOWS else "Ubuntu"
 
 if __name__ == "__main__" and os.environ.get("DISPLAY") and os.environ.get("QT_QPA_PLATFORM", "").split(":")[0] in ("", "wayland", "wayland-egl"):
     os.environ["QT_QPA_PLATFORM"] = "xcb"   # Wayland does not let a program put its window back where it was
@@ -35,6 +37,8 @@ import forecast
 import moon
 from panel import Panel
 from updates import PAGE as DOWNLOAD_PAGE, Updates
+if WINDOWS:
+    import windows
 
 W, H = 840, 512
 CARD = QRectF(30, 50, 780, 424)
@@ -133,8 +137,14 @@ def login_entry():
     return CONFIG / "autostart/tux-weather.desktop"
 
 
+def login_on():
+    return windows.login_on() if WINDOWS else login_entry().exists()
+
+
 def set_login(on):
-    if on:
+    if WINDOWS:
+        windows.set_login(on)
+    elif on:
         login_entry().parent.mkdir(parents=True, exist_ok=True)
         login_entry().write_text(desktop_entry())
     else:
@@ -507,7 +517,7 @@ class Weather(QWidget):
     # --- drawing ---
 
     def write(self, p, rect, text, size, weight=QFont.Weight.Medium, align=A.AlignLeft | A.AlignVCenter, color=WHITE, dark=90):
-        font = QFont("Ubuntu")
+        font = QFont(FONT)
         font.setPixelSize(size)
         font.setWeight(weight)
         while QFontMetricsF(font).horizontalAdvance(text) > rect.width() and font.pixelSize() > 9:
@@ -924,7 +934,7 @@ class Weather(QWidget):
         switch(menu, "Severe weather warnings" + ("" if covered else " (US only)"), self.opt.warnings and covered, self.set_warnings)
         menu.actions()[-1].setEnabled(covered)
         switch(menu, "Moving scenery", self.opt.motion, self.set_motion)
-        switch(menu, "Start when I log in", login_entry().exists(), self.change_login)
+        switch(menu, "Start when I log in", login_on(), self.change_login)
         news = menu.addMenu("New versions")
         news.addAction("Check now", lambda: self.updates.look(True))
         switch(news, "Check once a day", self.updates.on, self.updates.set_on)
@@ -1097,7 +1107,8 @@ def answer_calls(widget, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--install", action="store_true", help="add Tux Weather to your applications menu")
+    if not WINDOWS:         # there, the installer does this
+        parser.add_argument("--install", action="store_true", help="add Tux Weather to your applications menu")
     parser.add_argument("--preview", metavar="PNG", help="save a picture using made-up weather")
     parser.add_argument("--kind", default="mixed", choices=["mixed", *art.SKY], help="weather for --preview")
     parser.add_argument("--night", action="store_true", help="night for --preview")
@@ -1109,7 +1120,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     app.setQuitLockEnabled(False)       # or it would end when the panel icon goes away while the widget is hidden
     app.setWindowIcon(QIcon(app_icon()))
-    if args.install:
+    if not WINDOWS and args.install:
         install()
         return 0
     if args.preview:
@@ -1120,6 +1131,8 @@ def main():
             widget.alerts = sample_alerts() if args.warning else []
             widget.began -= 20
             return 0 if widget.grab().save(args.preview) else 1
+    if WINDOWS:
+        windows.trust_certificates()
     folder = CONFIG / "tux-weather"
     folder.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(folder / "running.lock"))
@@ -1131,6 +1144,8 @@ def main():
     widget = Weather(folder)
     answer_calls(widget, folder)
     widget.start()
+    if WINDOWS:
+        windows.OnDesktop(widget)
     widget.updates.start()
     return app.exec()
 
