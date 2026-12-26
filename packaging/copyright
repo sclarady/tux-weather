@@ -1,0 +1,8 @@
+Tux Weather
+Copyright (C) 2026 Shawn M. Clarady
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License, version 3. It comes with no
+warranty. On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+
+Weather data by Open-Meteo.com (CC BY 4.0). No weather data is included here.

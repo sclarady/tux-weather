@@ -1,0 +1,14 @@
+Package: tux-weather
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: all
+Depends: python3, python3-pyqt6, ca-certificates
+Recommends: wmctrl, fonts-ubuntu
+Maintainer: Shawn M. Clarady <76752594+sclarady@users.noreply.github.com>
+Homepage: https://github.com/sclarady/tux-weather
+Description: Colorful 7-day weather forecast on the desktop
+ A desktop widget with moving scenery that follows the weather and a
+ raised, colored tile for each of the next seven days. Drag it to any
+ screen; click the gear for settings. Forecasts come from Open-Meteo
+ and need no account.
