@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE))
 WINDOWS = sys.platform == "win32"
 CONFIG = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") if WINDOWS else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 FONT = "Segoe UI" if WINDOWS else "Ubuntu"
 
 if __name__ == "__main__" and os.environ.get("DISPLAY") and os.environ.get("QT_QPA_PLATFORM", "").split(":")[0] in ("", "wayland", "wayland-egl"):
@@ -37,6 +37,7 @@ import art
 import forecast
 import moon
 from panel import Panel
+import update_now
 from updates import PAGE as DOWNLOAD_PAGE, Updates
 if WINDOWS:
     import windows
@@ -738,7 +739,7 @@ class Weather(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#ffffff"))
             p.drawRoundedRect(button, 12, 12)
-            self.write(p, button, "Download", 13, QFont.Weight.Bold, A.AlignCenter, QColor("#4a2bb0"), 0)
+            self.write(p, button, update_now.label(), 13, QFont.Weight.Bold, A.AlignCenter, QColor("#4a2bb0"), 0)
             self.write(p, self.close_rect(), "✕", 14, QFont.Weight.Bold, A.AlignCenter)
 
     @staticmethod
@@ -904,7 +905,7 @@ class Weather(QWidget):
         menu = QMenu(self)
         newer = self.updates.known()
         if newer:
-            menu.addAction("Download version %s…" % newer, self.download)
+            menu.addAction(("Update to version %s…" if update_now.can_install() else "Download version %s…") % newer, self.download)
             menu.addSeparator()
         menu.addAction("Choose town…", self.choose_place)
         menu.addAction("Refresh now", self.refresh).setEnabled(bool(self.opt.place) and not self.busy)
@@ -1014,7 +1015,15 @@ class Weather(QWidget):
     # --- new versions ---
 
     def download(self):
-        QDesktopServices.openUrl(QUrl(DOWNLOAD_PAGE))
+        """Install the new version, or open its page where that can't be done from here (Windows)."""
+        if update_now.can_install():
+            QTimer.singleShot(0, lambda: update_now.run(None, VERSION, self.close_for_update))
+        else:
+            QDesktopServices.openUrl(QUrl(DOWNLOAD_PAGE))
+
+    def close_for_update(self):
+        QTimer.singleShot(0, QApplication.quit)
+        return True
 
     def dismiss_update(self):
         self.updates.skip(self.update_tip)      # shown once for each version; the menu still offers it
@@ -1032,7 +1041,7 @@ class Weather(QWidget):
             box.setText("Could not check for a new version. Please try again later.")
         elif version:
             box.setText("Version %s is out. You have %s." % (version, VERSION))
-            box.addButton("Download", QMessageBox.ButtonRole.AcceptRole).clicked.connect(self.download)
+            box.addButton(update_now.label(), QMessageBox.ButtonRole.AcceptRole).clicked.connect(self.download)
             box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
         else:
             box.setText("You have the newest version, %s." % VERSION)
@@ -1067,7 +1076,7 @@ def install():
     guide = HERE / "docs" / GUIDE
     if guide.is_file():
         shutil.copy2(guide, target / GUIDE)
-    for name in ("tux_weather.py", "about.py", "alerts.py", "art.py", "forecast.py", "moon.py", "panel.py", "updates.py"):
+    for name in ("tux_weather.py", "about.py", "alerts.py", "art.py", "forecast.py", "moon.py", "panel.py", "update_now.py", "updates.py"):
         if HERE != target:
             shutil.copy2(HERE / name, target / name)
     HERE = target

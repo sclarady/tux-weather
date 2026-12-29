@@ -10,11 +10,11 @@ A colorful 7-day weather forecast that sits on your Linux or Windows desktop. Th
 
 ## Install on Linux
 
-1. Download `tux-weather_1.2.0_all.deb` from the [newest release](https://github.com/sclarady/tux-weather/releases/latest).
+1. Download `tux-weather_1.2.1_all.deb` from the [newest release](https://github.com/sclarady/tux-weather/releases/latest).
 2. Double-click it and choose Install, or run this in the folder that holds it:
 
    ```sh
-   sudo apt install ./tux-weather_1.2.0_all.deb
+   sudo apt install ./tux-weather_1.2.1_all.deb
    ```
 
 3. Open **Tux Weather** from the applications menu, click **Choose your town**, and type your town or ZIP code.
@@ -53,7 +53,7 @@ The forecast is refreshed every half hour. When you are offline it keeps showing
 
 - To [Open-Meteo](https://open-meteo.com/), which supplies the weather: what you type in the town search, and your town's position rounded to about a kilometer. There is no account.
 - To the [US National Weather Service](https://www.weather.gov/), every five minutes, for towns in the United States only: the same rounded position. To turn this off, click the gear and clear **Severe weather warnings**.
-- To GitHub, at most once a day: a question about the newest version number. If there is a newer one, a small message with a Download button appears. Nothing is installed by itself. To check right away, or to turn this off, click the gear and choose **New versions**.
+- To GitHub, at most once a day: a question about the newest version number. If there is a newer one, a small message appears. On Linux, click **Update now** and it downloads the new version, checks it, asks for your password and installs it. Nothing is installed until you click it. On Windows, **Download** opens the page with the new installer. To check right away, or to turn this off, click the gear and choose **New versions**.
 
 ## Build from source
 
